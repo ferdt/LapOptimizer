@@ -22,14 +22,14 @@ def calculate_best_fit_rotation(x, y):
     # Covariance matrix
     cov = np.cov(coords)
     
-    # Eigenvalues and eigenvectors
-    evals, evecs = np.linalg.eig(cov)
+    # Eigenvalues and eigenvectors (using eigh for symmetric covariance matrix)
+    evals, evecs = np.linalg.eigh(cov)
     
     # Get eigenvector corresponding to largest eigenvalue (principal component)
     pc1 = evecs[:, np.argmax(evals)]
     
-    # Calculate angle
-    angle = np.arctan2(pc1[1], pc1[0])
+    # Calculate angle (ensuring real values for arctan2)
+    angle = np.arctan2(np.real(pc1[1]), np.real(pc1[0]))
     
     # We want this axis to be horizontal (angle = 0), so we rotate by -angle
     return -angle

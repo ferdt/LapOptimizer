@@ -141,7 +141,7 @@ if selected_ids:
                 with col1:
                     with st.spinner("Generating comparison plot..."):
                         buf = generate_comparison_plot(track_name, group_data, coords)
-                        st.image(buf, caption="Comparison Plot", use_column_width=True)
+                        st.image(buf, caption="Comparison Plot", use_container_width=True)
                         
                         st.download_button(
                             label="📥 Download Comparison Plot",
@@ -163,7 +163,7 @@ if selected_ids:
                                 run_data=d, 
                                 track_coords=coords
                             )
-                            st.image(buf, use_column_width=True)
+                            st.image(buf, use_container_width=True)
                             st.download_button(
                                 label="📥 Download",
                                 data=buf,
