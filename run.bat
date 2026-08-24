@@ -31,7 +31,7 @@ echo [INFO] Activating virtual environment...
 call .venv\Scripts\activate.bat
 
 :: Check if dependencies are installed
-python -c "import streamlit, plotly, pandas, numpy" >nul 2>&1
+python -c "import streamlit, plotly, pandas, numpy, matplotlib" >nul 2>&1
 if !ERRORLEVEL! neq 0 (
     echo [INFO] Dependencies missing or incomplete. Installing now...
     python -m pip install --upgrade pip

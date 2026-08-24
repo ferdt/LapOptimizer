@@ -6,6 +6,13 @@ import io
 from utils import ResultManager, FastestLapWrapper
 from plot_generator import generate_track_plot, generate_comparison_plot
 
+def format_laptime(seconds):
+    if pd.isna(seconds) or seconds is None:
+        return ""
+    minutes = int(seconds // 60)
+    remaining_seconds = seconds % 60
+    return f"{minutes:02d}:{remaining_seconds:06.3f}"
+
 st.set_page_config(page_title="Results Viewer", page_icon="📈", layout="wide")
 st.title("📈 Simulation Results Viewer")
 
@@ -32,19 +39,22 @@ if 'timestamp' in df_history.columns:
 else:
     df_history['date_str'] = "Unknown"
 
+# Create formatted lap time column
+df_history['lap_time_formatted'] = df_history['lap_time_s'].apply(format_laptime)
+
 # Create a readable label
 df_history['label'] = df_history.apply(
-    lambda x: f"{x['date_str']} | {x['vehicle']} @ {x['track']} | {x['lap_time_s']:.3f}s", axis=1
+    lambda x: f"{x['date_str']} | {x['vehicle']} @ {x['track']} | {x['lap_time_formatted']}", axis=1
 )
 
 # Display History Table
 st.subheader("📜 History")
 st.dataframe(
-    df_history[['date_str', 'vehicle', 'track', 'lap_time_s', 'max_speed_kmh', 'run_id']],
+    df_history[['date_str', 'vehicle', 'track', 'lap_time_formatted', 'max_speed_kmh', 'run_id']],
     use_container_width=True,
     column_config={
         "date_str": "Date",
-        "lap_time_s": st.column_config.NumberColumn("Lap Time (s)", format="%.3f"),
+        "lap_time_formatted": "Lap Time",
         "max_speed_kmh": st.column_config.NumberColumn("Max Speed (km/h)", format="%.1f"),
     },
     hide_index=True
@@ -69,7 +79,8 @@ if selected_ids:
         record = df_history[df_history['run_id'] == run_id].iloc[0]
         vehicle_name = record['vehicle']
         track_name = record['track']
-        run_label = f"{vehicle_name} ({record['date_str']})"
+        laptime_formatted = format_laptime(record['lap_time_s'])
+        run_label = f"{vehicle_name} ({laptime_formatted})"
         
         # Load telemetry
         df = rm.load_telemetry(run_id=run_id)
