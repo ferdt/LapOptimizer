@@ -16,7 +16,7 @@ else:
 # 2. Check the 'bin' or 'lib' directory relative to Fastest-Lap root
 # 3. Use the one in the same directory as this file (if copied/installed)
 
-FASTEST_LAP_REPO_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../Fastest-Lap"))
+FASTEST_LAP_REPO_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../Fastest-Lap/build/"))
 possible_paths = [
     os.path.join(FASTEST_LAP_REPO_PATH, "bin", lib_filename),
     os.path.join(FASTEST_LAP_REPO_PATH, "lib", lib_filename),
@@ -33,12 +33,14 @@ if libname is None:
     # Fallback to system search if not found in specific locations
     libname = lib_filename
 
+print(f"   [INFO] CDLL path selected: {libname}")
 try:
     c_lib = c.CDLL(libname)
+    print(f"   [SUCCESS] CDLL loaded successfully from: {libname}")
 except Exception as e:
     # If it fails, and we are on Windows, we might need to add the directory to the search path
     # (though utils.py should have done this already)
-    print(f"Error loading {libname}: {e}")
+    print(f"   [ERROR] Error loading {libname}: {e}")
     raise ImportError(f"Could not load {lib_filename}. Ensure it is in the search path.")
 
 c_lib.download_scalar.restype       = c.c_double

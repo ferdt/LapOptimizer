@@ -6,14 +6,21 @@ import numpy as np
 import math
 
 # --- Configuration ---
-FASTEST_LAP_REPO_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../Fastest-Lap"))
-DATABASE_DIR = os.path.join(FASTEST_LAP_REPO_PATH, "database")
+FASTEST_LAP_REPO_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../Fastest-Lap/build"))
+DATABASE_DIR = os.path.abspath(os.path.join(FASTEST_LAP_REPO_PATH, "../database"))
 TRACKS_DIR = os.path.join(DATABASE_DIR, "tracks")
 VEHICLES_DIR = os.path.join(DATABASE_DIR, "vehicles")
 
 # Add library path
+# Add library path
 LIB_PATH = os.path.join(FASTEST_LAP_REPO_PATH, "bin") # bin contains the DLL
 INCLUDE_PATH = os.path.join(FASTEST_LAP_REPO_PATH, "include")
+
+print("===================================================")
+print("[INFO] Loading Fastest-Lap Library Configuration...")
+print(f"   FASTEST_LAP_REPO_PATH: {FASTEST_LAP_REPO_PATH}")
+print(f"   LIB_PATH: {LIB_PATH} (Exists: {os.path.exists(LIB_PATH)})")
+print(f"   INCLUDE_PATH: {INCLUDE_PATH} (Exists: {os.path.exists(INCLUDE_PATH)})")
 
 if os.path.exists(INCLUDE_PATH):
     sys.path.append(INCLUDE_PATH)
@@ -24,17 +31,32 @@ if os.path.exists(LIB_PATH):
     
     # For Python 3.8+ on Windows, we need to explicitly add the DLL directory
     if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(LIB_PATH)
+        print("   Adding DLL search directories (Windows Python 3.8+):")
+        try:
+            os.add_dll_directory(LIB_PATH)
+            print(f"   [OK] Added: {LIB_PATH}")
+        except Exception as e:
+            print(f"   [FAILED] Failed to add {LIB_PATH}: {e}")
+            
         # Also add common dependency locations if they exist
         deps = [
-            os.path.join(FASTEST_LAP_REPO_PATH, "build/lion/build/lapack/build/bin"),
-            os.path.join(FASTEST_LAP_REPO_PATH, "build/lion/build/tinyxml/build"),
-            os.path.join(FASTEST_LAP_REPO_PATH, "build/thirdparty/bin"),
+            os.path.join(FASTEST_LAP_REPO_PATH, "lion/build/lapack/build/bin"),
+            os.path.join(FASTEST_LAP_REPO_PATH, "lion/build/tinyxml/build"),
+            os.path.join(FASTEST_LAP_REPO_PATH, "thirdparty/bin"),
+            r"C:\mingw64\bin",
+            r"C:\msys64\mingw64\bin",
             r"C:\msys64\ucrt64\bin"
         ]
         for d in deps:
-            if os.path.exists(d):
-                os.add_dll_directory(d)
+            exists = os.path.exists(d)
+            print(f"   - Dependency path: {d} (Exists: {exists})")
+            if exists:
+                try:
+                    os.add_dll_directory(d)
+                    print(f"     [OK] Added to DLL search path.")
+                except Exception as e:
+                    print(f"     [FAILED] Failed to add: {e}")
+print("===================================================")
 
 # --- Wrapper & Mock ---
 
@@ -42,11 +64,15 @@ class FastestLapWrapper:
     def __init__(self):
         self.mock_mode = False
         try:
+            print("[INFO] Attempting to import fastest_lap...")
             import fastest_lap
             self.lib = fastest_lap
-            print("Successfully loaded fastest_lap library.")
-        except ImportError:
-            print("Could not load fastest_lap library. Using MOCK MODE.")
+            print("[SUCCESS] Successfully loaded fastest_lap library.")
+        except ImportError as e:
+            print(f"[ERROR] Could not load fastest_lap library: {e}")
+            import traceback
+            traceback.print_exc()
+            print("[WARNING] Using MOCK MODE. Real simulations will be unavailable.")
             self.mock_mode = True
             self.lib = None
 
