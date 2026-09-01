@@ -1,7 +1,8 @@
 import streamlit as st
-import altair as alt
 import pandas as pd
 import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from utils import FastestLapWrapper, TrackManager, VehicleManager, ResultManager, DATABASE_DIR
 from plot_generator import generate_track_plot
 import os
@@ -91,7 +92,7 @@ if run_btn:
                     try:
                         rm = ResultManager()
                         run_id = rm.save_run(v_file, track_name, res)
-                        print(f"✓ Saved telemetry for {v_file} (ID: {run_id})")
+                        print(f"[OK] Saved telemetry for {v_file} (ID: {run_id})")
                     except Exception as e:
                         st.error(f"Failed to save results for {v_file}: {e}")
                         print(f"Failed to auto-save results for {v_file}: {e}")
@@ -213,157 +214,248 @@ if st.session_state.sim_results:
     
     st.divider()
     
-    # Prepare Combined DataFrame
-    dfs = []
-    for name, res in results.items():
-        if res is None: continue
-        d = pd.DataFrame({
-            'x': res['x'],
-            'y': res['y'],
-            'u': [u * 3.6 for u in res['u']], # kph
-            's': res['s'],
-            'time': res['time'],
-            'Vehicle': name,
-            'idx': range(len(res['x'])) # Local index for linking
-        })
-        dfs.append(d)
-        
-    if not dfs:
+    # --- Interactive Telemetry (Plotly) ---
+    st.markdown("### 📊 Interactive Telemetry")
+    
+    valid_results = {name: res for name, res in results.items() if res is not None}
+    if not valid_results:
         st.error("No simulations succeeded. Please check your configuration or logs.")
         st.stop()
+        
+    has_multiple = len(valid_results) > 1
+    
+    # --- Process Telemetry & Channels ---
+    processed_runs = {}
+    all_available_vars = set()
+    
+    for name, res in valid_results.items():
+        s = np.array(res['s'])
+        u = np.array(res['u'])
+        time = np.array(res['time'])
+        x = np.array(res['x'])
+        y = np.array(res['y'])
+        u_kmh = u * 3.6
+        
+        # Derived Channels
+        dt = np.gradient(time)
+        dt[dt == 0] = 1e-5
+        ax_g = pd.Series((np.gradient(u) / dt) / 9.81).rolling(7, center=True, min_periods=1).mean().to_numpy()
+        
+        dx = np.gradient(x)
+        dy = np.gradient(y)
+        d2x = np.gradient(dx)
+        d2y = np.gradient(dy)
+        denom = (dx**2 + dy**2)**1.5
+        denom[denom == 0] = 1e-5
+        curvature = pd.Series(np.abs(dx * d2y - dy * d2x) / denom).rolling(7, center=True, min_periods=1).mean().to_numpy()
+        ay_g = pd.Series(((u**2) * curvature) / 9.81).rolling(7, center=True, min_periods=1).mean().to_numpy()
+        
+        channels = {
+            'Speed (km/h)': u_kmh,
+            'Longitudinal Accel (g)': ax_g,
+            'Lateral Accel (g)': ay_g,
+            'Curvature (1/m)': curvature,
+            'Elapsed Time (s)': time,
+        }
+        
+        all_available_vars.update(channels.keys())
+        processed_runs[name] = {
+            'x': x,
+            'y': y,
+            's': s,
+            'time': time,
+            'channels': channels
+        }
+        
+    var_options = ['Speed (km/h)']
+    if has_multiple:
+        var_options.append('Time Delta vs Reference (s)')
+    for v in ['Longitudinal Accel (g)', 'Lateral Accel (g)', 'Curvature (1/m)', 'Elapsed Time (s)']:
+        if v in all_available_vars and v not in var_options:
+            var_options.append(v)
+    for v in sorted(all_available_vars):
+        if v not in var_options:
+            var_options.append(v)
+            
+    default_selection = ['Speed (km/h)', 'Time Delta vs Reference (s)'] if has_multiple else ['Speed (km/h)', 'Longitudinal Accel (g)', 'Lateral Accel (g)']
+    default_selection = [v for v in default_selection if v in var_options]
+
+    # Selection Box with checkboxes/multiselect for variables
+    st.markdown("#### ⚙️ Select Telemetry Channels to Compare")
+    selected_vars = st.multiselect(
+        "Choose variables to display as comparison timeseries:",
+        options=var_options,
+        default=default_selection,
+        key=f"sim_telem_vars_{track_name}"
+    )
+    
+    if not selected_vars:
+        st.info("👆 Please select at least one variable above to view telemetry comparison graphs.")
+        n_channels = 0
+        n_rows = 1
+        row_heights = [1.0]
+        subplot_titles = [f"📍 Circuit Map & Trajectory: {track_name}"]
     else:
-        df = pd.concat(dfs)
-    
-    # --- Calculate Domains for Equal Aspect Ratio ---
-    min_x, max_x = df['x'].min(), df['x'].max()
-    min_y, max_y = df['y'].min(), df['y'].max()
-    
-    pad_x = (max_x - min_x) * 0.05
-    pad_y = (max_y - min_y) * 0.05
-    
-    min_x -= pad_x
-    max_x += pad_x
-    min_y -= pad_y
-    max_y += pad_y
+        n_channels = len(selected_vars)
+        n_rows = 1 + n_channels
+        map_weight = 3.0
+        channel_weight = 1.0
+        row_weights = [map_weight] + [channel_weight] * n_channels
+        total_weight = sum(row_weights)
+        row_heights = [w / total_weight for w in row_weights]
+        subplot_titles = [f"📍 Circuit Map & Trajectory: {track_name}"] + [f"📊 {var}" for var in selected_vars]
 
-    range_x = max_x - min_x
-    range_y = max_y - min_y
-    max_range = max(range_x, range_y)
-    
-    mid_x = (min_x + max_x) / 2
-    mid_y = (min_y + max_y) / 2
-    
-    domain_x = [mid_x - max_range/2, mid_x + max_range/2]
-    domain_y = [mid_y + max_range/2, mid_y - max_range/2]
-    
-    # --- Debug Info ---
-    # st.write("Debug: DataFrame Head", df.head())
-    # st.write(f"Debug: Domain X: {domain_x}, Domain Y: {domain_y}")
-
-    # --- Altair Charts ---
-    
-    hover = alt.selection_point(
-        name="hover_pt",
-        fields=['idx'], 
-        nearest=True, 
-        on='mouseover', 
-        empty=False,
-        clear='mouseout'
+    fig = make_subplots(
+        rows=n_rows, cols=1,
+        row_heights=row_heights,
+        subplot_titles=subplot_titles,
+        vertical_spacing=0.05 if n_channels > 1 else 0.08,
+        shared_xaxes=False
     )
+        
+    colors = ['#00D2BE', '#FF8700', '#E10600', '#1E41FF', '#FFF500', '#9000FF', '#00FFA3', '#FF00A0']
     
-    color_scale = alt.Scale(scheme='category10')
-
-    # --- Load Track Limits ---
-    track_data = tm.load_track_data(track_name)
-    limits_layers = []
-    
+    # 1. Track Boundaries
     if track_data:
-        # Prepare DataFrames for limits (Optimized: Minimal columns)
-        # Slicing to reduce data size if track is huge could be good, but full res is fine for now
-        df_left = pd.DataFrame({'x': track_data['left']['x'], 'y': track_data['left']['y']})
-        df_right = pd.DataFrame({'x': track_data['right']['x'], 'y': track_data['right']['y']})
+        left_x = track_data['left']['x']
+        left_y = track_data['left']['y']
+        right_x = track_data['right']['x']
+        right_y = track_data['right']['y']
         
-        # DEBUG
-        # st.write(f"Track Limits Loaded: Left={len(df_left)} pts, Right={len(df_right)} pts")
-        
-        # We need to make sure these don't interfere with the map domain/scale. 
-        # Explicitly using the same scale/domain is correct as done in map_base for x/y
-        
-        l_layer = alt.Chart(df_left).mark_line(color='black', strokeDash=[5,5]).encode(
-             x=alt.X('x', scale=alt.Scale(domain=domain_x)),
-             y=alt.Y('y', scale=alt.Scale(domain=domain_y))
+        fig.add_trace(
+            go.Scatter(
+                x=left_x, y=left_y,
+                mode='lines',
+                line=dict(color='rgba(160, 160, 160, 0.5)', width=1.5, dash='dash'),
+                name='Track Boundary',
+                hoverinfo='skip',
+                showlegend=False
+            ),
+            row=1, col=1
         )
-        r_layer = alt.Chart(df_right).mark_line(color='black', strokeDash=[5,5]).encode(
-             x=alt.X('x', scale=alt.Scale(domain=domain_x)),
-             y=alt.Y('y', scale=alt.Scale(domain=domain_y))
+        fig.add_trace(
+            go.Scatter(
+                x=right_x, y=right_y,
+                mode='lines',
+                line=dict(color='rgba(160, 160, 160, 0.5)', width=1.5, dash='dash'),
+                name='Track Boundary',
+                hoverinfo='skip',
+                showlegend=False
+            ),
+            row=1, col=1
         )
-        limits_layers = [l_layer, r_layer]
-
-    # 1. Track Map
-    map_base = alt.Chart(df).encode(
-        x=alt.X('x', axis=None, title='', scale=alt.Scale(domain=domain_x)),
-        y=alt.Y('y', axis=None, title='', scale=alt.Scale(domain=domain_y)),
-        color=alt.Color('Vehicle', scale=color_scale)
-    ).properties(
-        title=f"Track Map & Trajectory: {track_name}",
-        width='container',
-        height=600 # Keeping fixed height for aspect ratio sanity, but width fills
+        
+    ref_name = list(processed_runs.keys())[0]
+    ref_run = processed_runs[ref_name]
+    
+    # 2. Add vehicle trajectories and telemetry
+    for idx, (name, data) in enumerate(processed_runs.items()):
+        color = colors[idx % len(colors)]
+        u_kmh = data['channels']['Speed (km/h)']
+        
+        # Trajectory on Track Map
+        fig.add_trace(
+            go.Scatter(
+                x=data['x'],
+                y=data['y'],
+                mode='lines',
+                name=name,
+                line=dict(color=color, width=2.5),
+                legendgroup=name,
+                customdata=np.stack((data['s'], u_kmh, data['time']), axis=-1),
+                hovertemplate=(
+                    f"<b>{name}</b><br>"
+                    "Distance: %{customdata[0]:.1f} m<br>"
+                    "Speed: %{customdata[1]:.1f} km/h<br>"
+                    "Time: %{customdata[2]:.3f} s<extra></extra>"
+                )
+            ),
+            row=1, col=1
+        )
+        
+        # Dynamic Telemetry Channels
+        for c_idx, var_name in enumerate(selected_vars):
+            row_num = 2 + c_idx
+            
+            if var_name == 'Time Delta vs Reference (s)':
+                interp_time = np.interp(ref_run['s'], data['s'], data['time'])
+                y_vals = interp_time - ref_run['time']
+                x_vals = ref_run['s']
+                template = (
+                    f"<b>{name} vs {ref_name}</b><br>"
+                    "Distance: %{x:.1f} m<br>"
+                    "Δ Time: %{y:+.3f} s<extra></extra>"
+                )
+                custom_d = None
+            else:
+                y_vals = data['channels'][var_name]
+                x_vals = data['s']
+                template = (
+                    f"<b>{name}</b><br>"
+                    "Distance: %{x:.1f} m<br>"
+                    f"{var_name}: %{{y:.2f}}<br>"
+                    "Time: %{customdata[0]:.3f} s<extra></extra>"
+                )
+                custom_d = np.stack((data['time'],), axis=-1)
+                
+            fig.add_trace(
+                go.Scatter(
+                    x=x_vals,
+                    y=y_vals,
+                    mode='lines',
+                    name=name,
+                    line=dict(color=color, width=2),
+                    legendgroup=name,
+                    showlegend=False,
+                    customdata=custom_d,
+                    hovertemplate=template
+                ),
+                row=row_num, col=1
+            )
+            
+    total_height = int(650 + n_channels * 220) if n_channels > 0 else 650
+    fig.update_layout(
+        height=total_height,
+        margin=dict(l=40, r=40, t=50, b=40),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="center",
+            x=0.5
+        ),
+        hovermode="closest"
     )
-
-    map_scatter = map_base.mark_circle(size=30).encode(
-        tooltip=['Vehicle', 's', 'time', 'u'],
-        opacity=alt.condition(hover, alt.value(1), alt.value(0.1))
+    
+    # Equal aspect ratio for Track Map (inverted Y to match circuit coordinates)
+    fig.update_xaxes(showgrid=False, zeroline=False, showticklabels=False, row=1, col=1)
+    fig.update_yaxes(
+        showgrid=False, zeroline=False, showticklabels=False,
+        scaleanchor="x", scaleratio=1,
+        autorange="reversed",
+        row=1, col=1
     )
     
-    map_point = map_base.mark_circle(size=100, color='red').encode().transform_filter(hover)
-    
-    # Add interaction to map
-    map_layer = (map_scatter + map_point).add_params(hover).interactive()
-    
-    
-    # Track limits disabled temporarily - they break rendering
-    # if limits_layers:
-    #     map_layer = alt.layer(limits_layers[0], limits_layers[1], map_layer)
-
-    # 2. Speed Profile
-    telem_base = alt.Chart(df).encode(
-        x=alt.X('s', title='Distance (m)'),
-        color=alt.Color('Vehicle', scale=color_scale)
-    ).properties(
-        title="Speed Profile",
-        width='container',
-        height=400
-    )
-    
-    telem_line = telem_base.mark_line().encode(y=alt.Y('u', title='Speed (km/h)'))
-    
-    telem_point = telem_base.mark_circle(size=100).encode(
-        y='u',
-        tooltip=['Vehicle', 'u', 's', 'time']
-    ).transform_filter(hover)
-    
-    telem_rule = telem_base.mark_rule(color='gray').encode().transform_filter(hover)
-    
-    telem_layer = (telem_line + telem_point + telem_rule)
-
-    # Layout: Stacking vertically & resolver
-    # Layout: Stacking vertically & resolver
-    final_chart = alt.vconcat(
-        map_layer,
-        telem_layer
-    ).resolve_scale(
-        color='shared'
-    ).configure_title(
-        fontSize=20,
-        anchor='start',
-        color='gray'
-    )
-    
-    # DEBUG: Try rendering ONLY the map layer first
-    # final_chart = map_layer.properties(title="Debug Map Layer")
-    
-    # Using new Streamlit syntax for responsive width
-    st.altair_chart(final_chart, width='stretch')
+    # Axis formatting for all channel rows
+    for c_idx, var_name in enumerate(selected_vars):
+        row_num = 2 + c_idx
+        is_last = (c_idx == n_channels - 1)
+        
+        fig.update_xaxes(
+            title_text="Distance (m)" if is_last else "",
+            showgrid=True, gridcolor="rgba(150,150,150,0.2)",
+            row=row_num, col=1
+        )
+        
+        show_zero = ('Delta' in var_name or 'Longitudinal' in var_name)
+        fig.update_yaxes(
+            title_text=var_name,
+            showgrid=True, gridcolor="rgba(150,150,150,0.2)",
+            zeroline=show_zero, zerolinecolor="rgba(255,255,255,0.4)" if show_zero else None,
+            row=row_num, col=1
+        )
+        
+    st.plotly_chart(fig, use_container_width=True)
     
 elif not run_btn:
     st.info("Configure simulation in the sidebar.")
